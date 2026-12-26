@@ -1,0 +1,120 @@
+name: okabe-deps
+
+# Builds every library Strawberry needs from source, with upstream's own build script at a fixed commit.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TOOLS: https://github.com/strawberrymusicplayer/strawberry-msvc-build-tools.git
+  TOOLS_SHA: 0d64561fa47eda5f9c8929ef4ea17c505bf3a066
+  NASM_SHA256: 0ddb40310861eb29f4d649feb9466779982a2d251c0db2b9cf0d21cf591171f3
+  FLEX_SHA256: d6b348e63ef2a1101298ace92f70db4ce917af9ac85afd4e822bea9aa7f9e18a
+  RUST: "1.98.0"
+  PKG_CONFIG_ALLOW_SYSTEM_CFLAGS: "1"
+  PKG_CONFIG_ALLOW_SYSTEM_LIBS: "1"
+
+jobs:
+  deps:
+    runs-on: windows-2022
+    timeout-minutes: 350
+    steps:
+      - name: Get this repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get upstream's build tools at the audited commit
+        shell: bash
+        run: |
+          git config --system core.longpaths true
+          git config --global core.autocrlf false
+          git init -q tools
+          git -C tools fetch -q --depth 1 "$TOOLS" "$TOOLS_SHA"
+          git -C tools checkout -q FETCH_HEAD
+          test "$(git -C tools rev-parse HEAD)" = "$TOOLS_SHA"
+          python -I okabe/patch_deps.py tools
+          git -C tools diff
+
+      - name: Clear libraries of the runner that would get mixed in
+        shell: bash
+        run: |
+          p=/c/strawberry_msvc_x86_64_release
+          mkdir -p $p/{bin,lib,include}
+          cp /c/strawberry/c/bin/{strip.exe,strings.exe,objdump.exe} $p/bin
+          rm -rf /c/{msys64,mingw32,mingw64,clangarm64} /c/strawberry/c "/c/program files/OpenSSL"
+          find "/c/program files (x86)/windows kits/" -type f \( -iname 'icu*.lib' -o -iname 'icu*.h' \) -delete
+
+      - name: Tools at fixed versions
+        shell: bash
+        run: |
+          get() { curl -fsSL --retry 8 --retry-all-errors -o "$1" "$2"; echo "$3 *$1" | sha256sum -c -; }
+          mkdir -p dl && cd dl
+          get nasm.exe https://www.nasm.us/pub/nasm/releasebuilds/3.02/win64/nasm-3.02-installer-x64.exe "$NASM_SHA256"
+          get flex.zip https://github.com/lexxmark/winflexbison/releases/download/v2.5.26/win_flex_bison-2.5.26.zip "$FLEX_SHA256"
+          7z x -y -o'c:\nasm' nasm.exe > /dev/null
+          cp /c/nasm/nasm.exe /c/nasm/nasmw.exe
+          7z x -y -o'c:\win_flex_bison' flex.zip > /dev/null
+          cd ..
+          printf '%s\n' \
+            'meson==1.13.1 --hash=sha256:a00d772ab99f1388b360f9641563927261b27856f61d0f34e3efee791967acf7' \
+            'ninja==1.13.2 --hash=sha256:1293f4078278b70d0ee4b6cc8f3a9e030656c9b2f59909970343c4fe76070118' > req.txt
+          python -m pip install --require-hashes --only-binary :all: -r req.txt
+          rustup toolchain install "$RUST" --profile minimal
+          rustup default "$RUST"
+          cargo install --locked cargo-c --version 0.10.28+cargo-0.101.0
+
+      - name: Build all libraries
+        shell: pwsh
+        run: |
+          $py = Split-Path (Get-Command python).Source
+          $env:PATH = @(
+            'c:\strawberry_msvc_x86_64_release\bin', 'C:\Windows\system32', 'C:\Windows', 'C:\Windows\System32\Wbem',
+            'C:\Windows\System32\WindowsPowerShell\v1.0', 'C:\Program Files\PowerShell\7', 'C:\Program Files\Git\bin',
+            'C:\Program Files\CMake\bin', 'C:\Program Files\7-Zip', 'C:\Strawberry\perl\bin', $py, "$py\Scripts",
+            "$env:USERPROFILE\.cargo\bin", 'c:\nasm', 'c:\win_flex_bison') -join ';'
+          $drive = (Test-Path D:\) ? 'd:' : 'c:'
+          "build_path=$drive/build" | Out-File $env:GITHUB_ENV -Append
+          ./tools/StrawberryMSVCBuild.ps1 -build_type release -arch x86_64 -downloads_path "$drive/downloads" -build_path "$drive/build"
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Keep the build logs if it failed
+        if: failure()
+        shell: bash
+        run: |
+          mkdir -p logs
+          cd "$(cygpath -u "${build_path:-d:/build}")" || exit 0
+          find . \( -name meson-log.txt -o -name CMakeConfigureLog.yaml -o -name config.log \) -size -30M -print0 | tar czf "$GITHUB_WORKSPACE/logs/logs.tar.gz" --null -T -
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: logs
+          path: logs/
+          if-no-files-found: ignore
+
+      - name: Check and pack
+        shell: bash
+        run: |
+          p=strawberry_msvc_x86_64_release
+          cd /c
+          for f in bin/Qt6Core.dll bin/fftw3.dll bin/gstreamer-1.0-0.dll bin/peldd.exe lib/gio/modules/gioopenssl.dll \
+                   lib/gstreamer-1.0/{gstflac,gstlibav,gstplayback,gstspotify,gstwasapi2,gstdirectsound}.dll plugins/platforms/qwindows.dll \
+                   plugins/sqldrivers/qsqlite.dll plugins/tls/qopensslbackend.dll lib/pkgconfig/{taglib,sqlite3,libchromaprint,libebur128}.pc; do
+            test -f "$p/$f" || { echo "missing $f"; ls $p/bin $p/plugins/* $p/lib/gstreamer-1.0; exit 1; }
+          done
+          if ls $p/lib/cmake | grep -i sparkle; then exit 1; fi
+          find $p -name '*.pdb' -delete
+          cp "$GITHUB_WORKSPACE/tools/StrawberryPackageVersions.txt" $p/
+          grep -oE "'[a-z-]+' = '[0-9a-f]{40}'" "$GITHUB_WORKSPACE/tools/StrawberryMSVCBuild.ps1" | tee $p/git-commits.txt
+          du -sh $p
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          XZ_OPT='-6 -T0' tar cJf "$GITHUB_WORKSPACE/out/strawberry-deps-x86_64-release.tar.xz" $p
+          cd "$GITHUB_WORKSPACE/out" && ls -l && sha256sum *.tar.xz | tee SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: strawberry-deps
+          path: out/
