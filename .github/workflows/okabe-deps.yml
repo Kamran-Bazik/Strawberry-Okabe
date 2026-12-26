@@ -84,9 +84,9 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          mkdir -p logs
+          logs="$(cygpath -u "$GITHUB_WORKSPACE")/logs"; mkdir -p "$logs"
           cd "$(cygpath -u "${build_path:-d:/build}")" || exit 0
-          find . \( -name meson-log.txt -o -name CMakeConfigureLog.yaml -o -name config.log \) -size -30M -print0 | tar czf "$GITHUB_WORKSPACE/logs/logs.tar.gz" --null -T -
+          find . \( -name meson-log.txt -o -name CMakeConfigureLog.yaml -o -name config.log \) -size -30M -print0 | tar czf "$logs/logs.tar.gz" --null -T -
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
@@ -110,11 +110,19 @@ jobs:
           cp "$GITHUB_WORKSPACE/tools/StrawberryPackageVersions.txt" $p/
           grep -oE "'[a-z-]+' = '[0-9a-f]{40}'" "$GITHUB_WORKSPACE/tools/StrawberryMSVCBuild.ps1" | tee $p/git-commits.txt
           du -sh $p
-          mkdir -p "$GITHUB_WORKSPACE/out"
-          XZ_OPT='-6 -T0' tar cJf "$GITHUB_WORKSPACE/out/strawberry-deps-x86_64-release.tar.xz" $p
-          cd "$GITHUB_WORKSPACE/out" && ls -l && sha256sum *.tar.xz | tee SHA256SUMS.txt
+          out="$(cygpath -u "$GITHUB_WORKSPACE")/out"; mkdir -p "$out"
+          XZ_OPT='-6 -T0' tar cJf "$out/strawberry-deps-x86_64-release.tar.xz" $p
+          cd "$out" && ls -l && sha256sum *.tar.xz | tee SHA256SUMS.txt
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: strawberry-deps
           path: out/
+
+      - name: Keep the unpacked libraries if packing failed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: strawberry-deps-unpacked
+          path: c:\strawberry_msvc_x86_64_release
+          if-no-files-found: ignore
