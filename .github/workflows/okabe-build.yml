@@ -55,7 +55,8 @@ jobs:
           git -C src diff --stat
           git -C src diff -- '*.cpp' '*.h' '*.txt' '*.in' '*.ui'
 
-      - name: Build and run Strawberry's own tests
+      - name: Build Strawberry
+        id: build
         shell: pwsh
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
@@ -70,14 +71,6 @@ jobs:
             -DENABLE_GIO=OFF -DENABLE_AUDIOCD=OFF -DENABLE_MTP=OFF -DENABLE_GPOD=OFF -DENABLE_SPOTIFY=ON -DCREATE_SOURCE_API_CREDENTIALS=OFF
           if ($LASTEXITCODE) { exit 1 }
           cmake --build build
-          if ($LASTEXITCODE) { exit 1 }
-          cmake --build build --target build_tests
-          if ($LASTEXITCODE) { exit 1 }
-          $env:QT_QPA_PLATFORM = 'offscreen'
-          $env:QT_PLUGIN_PATH = "$p/plugins"
-          $env:GST_PLUGIN_PATH = $env:GST_PLUGIN_SYSTEM_PATH = "$p/lib/gstreamer-1.0"
-          $env:GIO_MODULE_DIR = "$p/lib/gio/modules"
-          ctest --test-dir build --output-on-failure
           if ($LASTEXITCODE) { exit 1 }
 
       - name: Collect the portable folder
@@ -124,6 +117,28 @@ jobs:
         run: |
           Copy-Item app 'c:\Okabe test' -Recurse
           ./okabe/smoke-test.ps1 -App 'c:\Okabe test' -Audio (Resolve-Path src/tests/data/audio).Path -GstLaunch 'c:\strawberry_msvc_x86_64_release\bin\gst-launch-1.0.exe' -Shot "$PWD\gui.png"
+
+      - name: Build and run Strawberry's own tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          $p = 'c:/strawberry_msvc_x86_64_release'
+          $env:PATH = "$p/bin;$env:PATH" -replace '/', '\'
+          $env:PKG_CONFIG_PATH = "$p/lib/pkgconfig"
+          $env:PATH = (Get-Item C:\hostedtoolcache\windows\Python\3.12.*\x64\Scripts | Select-Object -Last 1).FullName + ";$env:PATH"
+          # A test helper redeclares a function with an extra const, which this compiler only remarks on. The program itself is built without this.
+          $env:CL = '/wd4373'
+          cmake --build build --target build_tests -- -k 0
+          if ($LASTEXITCODE) { exit 1 }
+          $env:CL = $null
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:QT_PLUGIN_PATH = "$p/plugins"
+          $env:GST_PLUGIN_PATH = $env:GST_PLUGIN_SYSTEM_PATH = "$p/lib/gstreamer-1.0"
+          $env:GIO_MODULE_DIR = "$p/lib/gio/modules"
+          ctest --test-dir build --output-on-failure --timeout 300
+          if ($LASTEXITCODE) { exit 1 }
 
       - name: Keep the screenshots
         if: always()
