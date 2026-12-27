@@ -40,6 +40,7 @@ jobs:
           curl -fsSL --retry 8 --retry-all-errors -o boost.tar.gz https://archives.boost.io/release/1.92.0/source/boost_1_92_0.tar.gz
           echo "$BOOST_SHA256 *boost.tar.gz" | sha256sum -c -
           tar xzf boost.tar.gz boost_1_92_0/boost boost_1_92_0/LICENSE_1_0.txt
+          mv boost_1_92_0/boost /c/strawberry_msvc_x86_64_release/include/boost
           rm -rf boost.tar.gz deps.tar.xz /c/{msys64,mingw32,mingw64} /c/strawberry "/c/program files/OpenSSL"
           find "/c/program files (x86)/windows kits/" -type f \( -iname 'icu*.lib' -o -iname 'icu*.h' \) -delete
 
@@ -64,7 +65,7 @@ jobs:
           $env:PATH = "$p/bin;$env:PATH" -replace '/', '\'
           $env:PKG_CONFIG_PATH = "$p/lib/pkgconfig"
           $env:PATH = (Get-Item C:\hostedtoolcache\windows\Python\3.12.*\x64\Scripts | Select-Object -Last 1).FullName + ";$env:PATH"
-          cmake -S src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$p/lib/cmake" "-DPKG_CONFIG_EXECUTABLE=$p/bin/pkgconf.exe" "-DICU_ROOT=$p" "-DBoost_INCLUDE_DIR=$($PWD.Path -replace '\\', '/')/boost_1_92_0" `
+          cmake -S src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$p/lib/cmake" "-DPKG_CONFIG_EXECUTABLE=$p/bin/pkgconf.exe" "-DICU_ROOT=$p" "-DBoost_INCLUDE_DIR=$p/include" `
             -DARCH=x86_64 -DENABLE_QTSPARKLE=OFF -DENABLE_WIN32_CONSOLE=OFF -DENABLE_TRANSLATIONS=ON -DBUILD_WERROR=ON `
             -DENABLE_GIO=OFF -DENABLE_AUDIOCD=OFF -DENABLE_MTP=OFF -DENABLE_GPOD=OFF -DENABLE_SPOTIFY=ON -DCREATE_SOURCE_API_CREDENTIALS=OFF
           if ($LASTEXITCODE) { exit 1 }
