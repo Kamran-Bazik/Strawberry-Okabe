@@ -82,14 +82,17 @@ jobs:
           $dirs = 'platforms', 'styles', 'imageformats', 'tls', 'sqldrivers', 'gio-modules', 'gstreamer-plugins'
           New-Item -ItemType Directory (@('app') + ($dirs | ForEach-Object { "app/$_" })) | Out-Null
           Copy-Item build/strawberry-okabe.exe app/
-          foreach ($d in 'platforms', 'styles', 'imageformats', 'tls', 'sqldrivers') { Copy-Item "$p\plugins\$d\*.dll" "app/$d/" }
+          foreach ($d in 'platforms', 'styles', 'imageformats', 'tls') { Copy-Item "$p\plugins\$d\*.dll" "app/$d/" }
+          Copy-Item "$p\plugins\sqldrivers\qsqlite.dll" app/sqldrivers/ # the ODBC and PostgreSQL drivers are only there because the runner has those
           Copy-Item "$p\lib\gio\modules\*.dll" app/gio-modules/
           Copy-Item "$p\lib\gstreamer-1.0\*.dll" app/gstreamer-plugins/
           Copy-Item "$p\bin\libssl-*.dll", "$p\bin\libcrypto-*.dll" app/
           $in = @('-InDir', './app') + ($dirs | ForEach-Object { '-InDir', "./app/$_" })
           $env:PATH = "$p\bin;$env:PATH"
           ./tools/CopyDLLDependencies.ps1 -Copy -DestDir ./app @in -RecursiveSrcDir "$p\bin" *> copy.log
-          Get-Content copy.log | Select-String 'COPY:'
+          # The script also puts the plugins themselves into the main folder: keep only the ones in the plugin folders.
+          foreach ($d in $dirs) { Get-ChildItem "app/$d" -Filter *.dll | ForEach-Object { Remove-Item "app/$($_.Name)" -ErrorAction Ignore } }
+          (Get-ChildItem app -File).Name
           $v = (Get-Content "$vs\VC\Auxiliary\Build\Microsoft.VCRedistVersion.default.txt").Trim()
           Copy-Item "$vs\VC\Redist\MSVC\$v\x64\Microsoft.VC143.CRT\*.dll" app/
           Copy-Item src/COPYING app/LICENSE.txt
@@ -128,8 +131,8 @@ jobs:
           $env:PATH = "$p/bin;$env:PATH" -replace '/', '\'
           $env:PKG_CONFIG_PATH = "$p/lib/pkgconfig"
           $env:PATH = (Get-Item C:\hostedtoolcache\windows\Python\3.12.*\x64\Scripts | Select-Object -Last 1).FullName + ";$env:PATH"
-          # A test helper redeclares a function with an extra const, which this compiler only remarks on. The program itself is built without this.
-          $env:CL = '/wd4373'
+          # Two remarks about the test code only (an extra const, 0.4 given to a float). The program itself is built without this.
+          $env:CL = '/wd4373 /wd4305'
           cmake --build build --target build_tests -- -k 0
           if ($LASTEXITCODE) { exit 1 }
           $env:CL = $null
