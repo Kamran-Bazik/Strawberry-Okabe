@@ -17,6 +17,7 @@ This repo holds only the recipe: patches, tests and workflows. Strawberry is lic
   [strawberry-msvc-build-tools](https://github.com/strawberrymusicplayer/strawberry-msvc-build-tools) at commit
   [`0d64561f`](https://github.com/strawberrymusicplayer/strawberry-msvc-build-tools/tree/0d64561fa47eda5f9c8929ef4ea17c505bf3a066).
   `StrawberryPackageVersions.txt` and `git-commits.txt` in the zip list the exact versions.
+- Boost 1.92.0 (headers only), which Strawberry 1.2.31 needs and the build tools no longer include.
 
 ## What differs from upstream
 
@@ -34,10 +35,13 @@ This repo holds only the recipe: patches, tests and workflows. Strawberry is lic
 - The build has no API keys. Last.fm, Spotify, Tidal and some lyrics and cover services need your own.
 - Logging in to Tidal through the browser needs a registry entry that only the official installer makes.
 - While a song plays, Strawberry looks for lyrics and missing covers online by default. Both can be turned off in its settings.
+- In the very first session, songs opened from Explorer or the command line are not added to the playlist. Close Strawberry once and
+  it works. This is an upstream bug in 1.2.31, already fixed there for a later version.
 - Audio CDs, MTP devices and iPods are not supported, as in upstream's Windows builds.
 
 ## Building
 
 `okabe-deps` builds the libraries, and the result is kept as a release of this repo. `okabe-build` checks that bundle's SHA-256,
 applies the changes, builds Strawberry, runs its own tests, starts the program on a clean Windows runner and packs the zip.
-Both start only by hand.
+`okabe-test` repeats only the start test on an earlier package.
+All of them start only by hand.
