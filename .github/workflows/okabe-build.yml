@@ -1,0 +1,144 @@
+name: okabe-build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  VERSION: "1.2.31"
+  UPSTREAM: https://github.com/strawberrymusicplayer/strawberry.git
+  SHA: 19d8c0b8ce5bae37e73c41b3552d3502217b3175
+  TOOLS: https://github.com/strawberrymusicplayer/strawberry-msvc-build-tools.git
+  TOOLS_SHA: 0d64561fa47eda5f9c8929ef4ea17c505bf3a066
+  DEPS_URL: https://github.com/Kamran-Bazik/Strawberry-Okabe/releases/download/deps-1/strawberry-deps-x86_64-release.tar.xz
+  DEPS_SHA256: e83d687fa72fbed011c7dedfeea4163cb3577966bec7a94ca486192a76c6e30a
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - name: Get this repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get Strawberry at the audited commit and our library bundle by sha256
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          get() { git init -q "$1"; git -C "$1" fetch -q --depth 1 "$2" "$3"; git -C "$1" checkout -q FETCH_HEAD; test "$(git -C "$1" rev-parse HEAD)" = "$3"; }
+          get src "$UPSTREAM" "$SHA"
+          get tools "$TOOLS" "$TOOLS_SHA"
+          curl -fsSL --retry 8 --retry-all-errors -o deps.tar.xz "$DEPS_URL"
+          echo "$DEPS_SHA256 *deps.tar.xz" | sha256sum -c -
+          tar xJf deps.tar.xz -C /c
+          rm -rf deps.tar.xz /c/{msys64,mingw32,mingw64} /c/strawberry "/c/program files/OpenSSL"
+          find "/c/program files (x86)/windows kits/" -type f \( -iname 'icu*.lib' -o -iname 'icu*.h' \) -delete
+
+      - name: Apply the Okabe changes
+        shell: bash
+        run: |
+          printf '%s\n' 'pillow==13.0.0 --hash=sha256:ff3fe9eb621fbb9db4c4be33ab946f6bac5f98ab50ca8d3260503653656c961b' 'numpy==2.5.5 --hash=sha256:919eb420662b0b4ba34889df503f3d5329775b0c1d5f7e5f5af4fba8315b1e30' 'ninja==1.13.2 --hash=sha256:1293f4078278b70d0ee4b6cc8f3a9e030656c9b2f59909970343c4fe76070118' > req.txt
+          py=$(ls -d /c/hostedtoolcache/windows/Python/3.12.*/x64/python.exe | tail -1)
+          "$py" -m pip install -q --require-hashes --only-binary :all: -r req.txt
+          python -I okabe/patch.py src
+          "$py" -I okabe/recolour.py src
+          git -C src diff --stat
+          git -C src diff -- '*.cpp' '*.h' '*.txt' '*.in' '*.ui'
+
+      - name: Build and run Strawberry's own tests
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          "toolset $env:VCToolsVersion, SDK $env:WindowsSDKVersion"
+          $p = 'c:/strawberry_msvc_x86_64_release'
+          $env:PATH = "$p/bin;$env:PATH" -replace '/', '\'
+          $env:PKG_CONFIG_PATH = "$p/lib/pkgconfig"
+          $env:PATH = (Get-Item C:\hostedtoolcache\windows\Python\3.12.*\x64\Scripts | Select-Object -Last 1).FullName + ";$env:PATH"
+          cmake -S src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$p/lib/cmake" "-DPKG_CONFIG_EXECUTABLE=$p/bin/pkgconf.exe" "-DICU_ROOT=$p" `
+            -DARCH=x86_64 -DENABLE_QTSPARKLE=OFF -DENABLE_WIN32_CONSOLE=OFF -DENABLE_TRANSLATIONS=ON -DBUILD_WERROR=ON `
+            -DENABLE_GIO=OFF -DENABLE_AUDIOCD=OFF -DENABLE_MTP=OFF -DENABLE_GPOD=OFF -DENABLE_SPOTIFY=ON -DCREATE_SOURCE_API_CREDENTIALS=OFF
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --build build
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --build build --target build_tests
+          if ($LASTEXITCODE) { exit 1 }
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:QT_PLUGIN_PATH = "$p/plugins"
+          $env:GST_PLUGIN_PATH = $env:GST_PLUGIN_SYSTEM_PATH = "$p/lib/gstreamer-1.0"
+          $env:GIO_MODULE_DIR = "$p/lib/gio/modules"
+          ctest --test-dir build --output-on-failure
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Collect the portable folder
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          $p = 'c:\strawberry_msvc_x86_64_release'
+          $dirs = 'platforms', 'styles', 'imageformats', 'tls', 'sqldrivers', 'gio-modules', 'gstreamer-plugins'
+          New-Item -ItemType Directory (@('app') + ($dirs | ForEach-Object { "app/$_" })) | Out-Null
+          Copy-Item build/strawberry-okabe.exe app/
+          foreach ($d in 'platforms', 'styles', 'imageformats', 'tls', 'sqldrivers') { Copy-Item "$p\plugins\$d\*.dll" "app/$d/" }
+          Copy-Item "$p\lib\gio\modules\*.dll" app/gio-modules/
+          Copy-Item "$p\lib\gstreamer-1.0\*.dll" app/gstreamer-plugins/
+          Copy-Item "$p\bin\libssl-*.dll", "$p\bin\libcrypto-*.dll" app/
+          $in = @('-InDir', './app') + ($dirs | ForEach-Object { '-InDir', "./app/$_" })
+          $env:PATH = "$p\bin;$env:PATH"
+          ./tools/CopyDLLDependencies.ps1 -Copy -DestDir ./app @in -RecursiveSrcDir "$p\bin" *> copy.log
+          Get-Content copy.log | Select-String 'COPY:'
+          $v = (Get-Content "$vs\VC\Auxiliary\Build\Microsoft.VCRedistVersion.default.txt").Trim()
+          Copy-Item "$vs\VC\Redist\MSVC\$v\x64\Microsoft.VC143.CRT\*.dll" app/
+          Copy-Item src/COPYING app/LICENSE.txt
+          Copy-Item README.md app/README-Okabe.md
+          Copy-Item "$p\StrawberryPackageVersions.txt", "$p\git-commits.txt" app/
+          # Every DLL a file asks for must be in the package or part of Windows.
+          $have = @(Get-ChildItem app -Recurse -Filter *.dll | ForEach-Object { $_.Name.ToLower() })
+          $missing = foreach ($f in Get-ChildItem app -Recurse -Include *.dll, *.exe) {
+            foreach ($d in (dumpbin /nologo /dependents $f.FullName | Select-String '^\s+(\S+\.dll)$' | ForEach-Object { $_.Matches[0].Groups[1].Value.ToLower() })) {
+              if ($d -in $have -or $d -like 'api-ms-win-*' -or $d -like 'ext-ms-*') { continue }
+              if ($d -match '^(vcruntime|msvcp|concrt|vcomp|mfc)' -or -not (Test-Path "$env:SystemRoot\System32\$d")) { "$($f.Name) needs $d" }
+            }
+          }
+          if ($missing) { $missing | Sort-Object -Unique; throw 'DLLs are missing from the package' }
+          $v = (Get-Item app/strawberry-okabe.exe).VersionInfo; $v | Format-List FileDescription, ProductName, OriginalFilename, FileVersion
+          if ($v.FileDescription -notmatch 'Okabe' -or $v.FileVersion -notlike "$env:VERSION*") { throw 'unexpected version details' }
+          $raw = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes("$PWD/app/strawberry-okabe.exe"))
+          if ($raw.Contains('sparkle-windows')) { throw 'the update check is still in the exe' }
+          if (-not $raw.Contains('Okabe build')) { throw 'the About line is missing' }
+          Add-Type -AssemblyName System.Drawing
+          [Drawing.Icon]::ExtractAssociatedIcon("$PWD/app/strawberry-okabe.exe").ToBitmap().Save("$PWD/exe-icon.png")
+
+      - name: Start it on a copy
+        shell: pwsh
+        run: |
+          Copy-Item app 'c:\Okabe test' -Recurse
+          ./okabe/smoke-test.ps1 -App 'c:\Okabe test' -Audio (Resolve-Path src/tests/data/audio).Path -GstLaunch 'c:\strawberry_msvc_x86_64_release\bin\gst-launch-1.0.exe' -Shot "$PWD\gui.png"
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshots
+          path: "*.png"
+          if-no-files-found: warn
+
+      - name: Pack
+        shell: bash
+        run: |
+          mkdir out
+          test ! -e app/data
+          mv app Strawberry-okabe
+          7z a -tzip -mx=9 "out/Strawberry-$VERSION-okabe-run${GITHUB_RUN_NUMBER}-portable-x64.zip" Strawberry-okabe > /dev/null
+          (cd out && sha256sum *.zip | tee SHA256SUMS.txt)
+          (cd Strawberry-okabe && find . -type f \( -name '*.exe' -o -name '*.dll' \) -exec sha256sum {} +)
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Strawberry-okabe
+          path: out/
