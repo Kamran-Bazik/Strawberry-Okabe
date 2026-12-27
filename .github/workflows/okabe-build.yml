@@ -51,6 +51,7 @@ jobs:
           py=$(ls -d /c/hostedtoolcache/windows/Python/3.12.*/x64/python.exe | tail -1)
           "$py" -m pip install -q --require-hashes --only-binary :all: -r req.txt
           python -I okabe/patch.py src
+          python -I okabe/patch_tests.py src
           "$py" -I okabe/recolour.py src
           git -C src diff --stat
           git -C src diff -- '*.cpp' '*.h' '*.txt' '*.in' '*.ui'
