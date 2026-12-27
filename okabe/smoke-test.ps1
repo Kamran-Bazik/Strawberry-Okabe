@@ -1,6 +1,8 @@
 # Start the packed app the way a user would and check name, window, plugins, data folder and network use. PowerShell 7.
 param([string]$App, [string]$Audio, [string]$GstLaunch, [string]$Shot)
 $ErrorActionPreference = 'Stop'
+$python = (Get-Command python).Source
+$logs = Split-Path $Shot
 $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"   # nothing of the build machine may help
 $exe = Join-Path $App 'strawberry-okabe.exe'
 $data = Join-Path $App 'data'
@@ -61,7 +63,7 @@ Remove-Item Env:GST_PLUGIN_PATH, Env:GST_PLUGIN_SYSTEM_PATH, Env:GST_REGISTRY
 if ($bad) { throw "$bad files could not be decoded" }
 
 '== first start'
-$p = Start-Process $exe -PassThru
+$p = Start-Process $exe -ArgumentList '--verbose' -PassThru -RedirectStandardOutput "$logs\app-1.out.log" -RedirectStandardError "$logs\app-1.err.log"
 $net = @()
 for ($i = 0; $i -lt 15; $i++) {
   Start-Sleep 2; $p.Refresh()
@@ -81,25 +83,41 @@ foreach ($m in 'Qt6Core.dll', 'platforms\qwindows.dll', 'sqldrivers\qsqlite.dll'
 }
 $foreign = @($mods | Where-Object { $_ -notlike "$App*" -and $_ -notlike "$env:SystemRoot\*" }); "modules from elsewhere: $($foreign.Count)"; $foreign
 
-'== a second start hands over to the first one'
-$t = Join-Path $Audio 'strawberry.flac'
-$q = Start-Process $exe -ArgumentList "`"$t`"" -PassThru
-if (-not $q.WaitForExit(30000)) { $q.Kill(); throw 'a second copy kept running' }
-"second copy ended with code $($q.ExitCode)"
-if ($q.ExitCode) { throw 'hand-over failed' }
-Start-Sleep 6
+function Send-Song([string]$name) {
+  $q = Start-Process $exe -ArgumentList '--verbose', "`"$(Join-Path $Audio $name)`"" -PassThru -RedirectStandardOutput "$logs\send-$name.out.log" -RedirectStandardError "$logs\send-$name.err.log"
+  if (-not $q.WaitForExit(30000)) { $q.Kill(); throw 'a second copy kept running' }
+  "second copy with ${name}: ended with code $($q.ExitCode)"
+  if ($q.ExitCode) { throw 'hand-over failed' }
+  Start-Sleep 8
+}
+function Close-App($p) {
+  $w = [Win]::Of($p.Id) | Where-Object { $_.Value -eq 'Strawberry Music Player (Okabe build)' -or $_.Value -like '*- Strawberry Music Player (Okabe build)' }
+  foreach ($x in $w) { [void][Win]::PostMessage($x.Key, 0x10, 0, 0); Start-Sleep 2 }
+  if (-not $p.WaitForExit(15000)) { 'closing the window left it in the tray (upstream behaviour); ending it'; $p.Kill(); $p.WaitForExit() }
+  else { "closed, exit code $($p.ExitCode)" }
+}
+'== a second start hands its song over to the first one: with the sponsor message open, then without'
+Send-Song 'strawberry.flac'
 Get-Shot ($Shot -replace '\.png$', '-2.png')
-[Win]::Of($p.Id) | ForEach-Object { "window: $($_.Value)" }
-
-'== close'
 foreach ($w in [Win]::Of($p.Id) | Where-Object { $_.Key -ne $main.Key }) { [void][Win]::PostMessage($w.Key, 0x10, 0, 0) }
 Start-Sleep 2
-[void][Win]::PostMessage($main.Key, 0x10, 0, 0)
-if (-not $p.WaitForExit(15000)) {
-  'closing the window left it in the tray (upstream behaviour); ending it'
-  $p.Kill(); $p.WaitForExit()
-} else { "closed, exit code $($p.ExitCode)" }
+Send-Song 'strawberry.mp3'
+Get-Shot ($Shot -replace '\.png$', '-3.png')
+[Win]::Of($p.Id) | ForEach-Object { "window: $($_.Value)" }
+
+'== close, then start again with a song'
+Close-App $p
+$p = Start-Process $exe -ArgumentList '--verbose', "`"$(Join-Path $Audio 'strawberry.ogg')`"" -PassThru -RedirectStandardOutput "$logs\app-2.out.log" -RedirectStandardError "$logs\app-2.err.log"
+Start-Sleep 15
+Get-Shot ($Shot -replace '\.png$', '-4.png')
+Close-App $p
 Get-ChildItem $data -Recurse -File | ForEach-Object { "$($_.FullName.Substring($App.Length)) $($_.Length)" }
 foreach ($f in 'strawberry.ini', 'strawberry.db') { if (-not (Test-Path (Join-Path $data $f))) { throw "$f is not in the data folder" } }
 foreach ($s in $strays) { if (Test-Path $s) { Get-ChildItem $s -Recurse | Out-String; throw "something was written to $s" } }
 'settings, database and cache are all in the data folder'
+
+'== the songs are in the saved playlist'
+$rows = & $python -I -c "import sqlite3,sys; [print(*r) for r in sqlite3.connect(sys.argv[1]).execute('select playlist, url, title from playlist_items')]" (Join-Path $data 'strawberry.db') 2>&1
+$rows
+foreach ($f in 'strawberry.flac', 'strawberry.mp3', 'strawberry.ogg') { if (-not ($rows -match [regex]::Escape($f))) { "MISSING: $f"; $lost = $true } }
+if ($lost) { throw 'a song given on the command line did not reach the playlist' }

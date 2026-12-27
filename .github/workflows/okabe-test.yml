@@ -1,0 +1,59 @@
+# Runs only the start test, on the package an earlier okabe-build run made.
+name: okabe-test
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Id of the okabe-build run
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  UPSTREAM: https://github.com/strawberrymusicplayer/strawberry.git
+  SHA: 19d8c0b8ce5bae37e73c41b3552d3502217b3175
+  DEPS_URL: https://github.com/Kamran-Bazik/Strawberry-Okabe/releases/download/deps-1/strawberry-deps-x86_64-release.tar.xz
+  DEPS_SHA256: e83d687fa72fbed011c7dedfeea4163cb3577966bec7a94ca486192a76c6e30a
+
+jobs:
+  test:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - name: Get this repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get the package, the test sounds and gst-launch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n Strawberry-okabe -D package
+          (cd package && sha256sum -c SHA256SUMS.txt)
+          7z x -ounpacked package/*.zip > /dev/null
+          git init -q src; git -C src fetch -q --depth 1 "$UPSTREAM" "$SHA"; git -C src -c core.autocrlf=false checkout -q FETCH_HEAD
+          test "$(git -C src rev-parse HEAD)" = "$SHA"
+          curl -fsSL --retry 8 --retry-all-errors -o deps.tar.xz "$DEPS_URL"
+          echo "$DEPS_SHA256 *deps.tar.xz" | sha256sum -c -
+          tar xJf deps.tar.xz strawberry_msvc_x86_64_release/bin/gst-launch-1.0.exe
+
+      - name: Start it on a copy
+        shell: pwsh
+        run: |
+          Copy-Item unpacked/Strawberry-okabe 'c:\Okabe test' -Recurse
+          ./okabe/smoke-test.ps1 -App 'c:\Okabe test' -Audio (Resolve-Path src/tests/data/audio).Path -GstLaunch (Resolve-Path strawberry_msvc_x86_64_release/bin/gst-launch-1.0.exe).Path -Shot "$PWD\gui.png"
+
+      - name: Keep the screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshots
+          path: |
+            *.png
+            *.log
