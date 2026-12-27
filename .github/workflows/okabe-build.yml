@@ -14,6 +14,7 @@ env:
   TOOLS_SHA: 0d64561fa47eda5f9c8929ef4ea17c505bf3a066
   DEPS_URL: https://github.com/Kamran-Bazik/Strawberry-Okabe/releases/download/deps-1/strawberry-deps-x86_64-release.tar.xz
   DEPS_SHA256: e83d687fa72fbed011c7dedfeea4163cb3577966bec7a94ca486192a76c6e30a
+  BOOST_SHA256: c4a3b310ddd2472416e091067166b0713be97c63f38c212c484ada022fd296ce
 
 jobs:
   build:
@@ -35,7 +36,11 @@ jobs:
           curl -fsSL --retry 8 --retry-all-errors -o deps.tar.xz "$DEPS_URL"
           echo "$DEPS_SHA256 *deps.tar.xz" | sha256sum -c -
           tar xJf deps.tar.xz -C /c
-          rm -rf deps.tar.xz /c/{msys64,mingw32,mingw64} /c/strawberry "/c/program files/OpenSSL"
+          # Headers only. Strawberry 1.2.31 needs them, but the newer build tools no longer include Boost.
+          curl -fsSL --retry 8 --retry-all-errors -o boost.tar.gz https://archives.boost.io/release/1.92.0/source/boost_1_92_0.tar.gz
+          echo "$BOOST_SHA256 *boost.tar.gz" | sha256sum -c -
+          tar xzf boost.tar.gz boost_1_92_0/boost boost_1_92_0/LICENSE_1_0.txt
+          rm -rf boost.tar.gz deps.tar.xz /c/{msys64,mingw32,mingw64} /c/strawberry "/c/program files/OpenSSL"
           find "/c/program files (x86)/windows kits/" -type f \( -iname 'icu*.lib' -o -iname 'icu*.h' \) -delete
 
       - name: Apply the Okabe changes
@@ -59,7 +64,7 @@ jobs:
           $env:PATH = "$p/bin;$env:PATH" -replace '/', '\'
           $env:PKG_CONFIG_PATH = "$p/lib/pkgconfig"
           $env:PATH = (Get-Item C:\hostedtoolcache\windows\Python\3.12.*\x64\Scripts | Select-Object -Last 1).FullName + ";$env:PATH"
-          cmake -S src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$p/lib/cmake" "-DPKG_CONFIG_EXECUTABLE=$p/bin/pkgconf.exe" "-DICU_ROOT=$p" `
+          cmake -S src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$p/lib/cmake" "-DPKG_CONFIG_EXECUTABLE=$p/bin/pkgconf.exe" "-DICU_ROOT=$p" "-DBoost_INCLUDE_DIR=$($PWD.Path -replace '\\', '/')/boost_1_92_0" `
             -DARCH=x86_64 -DENABLE_QTSPARKLE=OFF -DENABLE_WIN32_CONSOLE=OFF -DENABLE_TRANSLATIONS=ON -DBUILD_WERROR=ON `
             -DENABLE_GIO=OFF -DENABLE_AUDIOCD=OFF -DENABLE_MTP=OFF -DENABLE_GPOD=OFF -DENABLE_SPOTIFY=ON -DCREATE_SOURCE_API_CREDENTIALS=OFF
           if ($LASTEXITCODE) { exit 1 }
