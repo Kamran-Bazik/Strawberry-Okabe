@@ -140,7 +140,7 @@ jobs:
           $env:QT_PLUGIN_PATH = "$p/plugins"
           $env:GST_PLUGIN_PATH = $env:GST_PLUGIN_SYSTEM_PATH = "$p/lib/gstreamer-1.0"
           $env:GIO_MODULE_DIR = "$p/lib/gio/modules"
-          ctest --test-dir build --output-on-failure --timeout 300
+          ctest --test-dir build/tests --no-tests=error --output-on-failure --timeout 300
           if ($LASTEXITCODE) { exit 1 }
 
       - name: Keep the screenshots and logs
