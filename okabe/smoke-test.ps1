@@ -63,6 +63,7 @@ Remove-Item Env:GST_PLUGIN_PATH, Env:GST_PLUGIN_SYSTEM_PATH, Env:GST_REGISTRY
 if ($bad) { throw "$bad files could not be decoded" }
 
 '== first start'
+$env:QT_LOGGING_RULES = 'kdsingleapplication.localsocket.debug=true;qt.core.qwindowspipe*.debug=true'
 $p = Start-Process $exe -ArgumentList '--verbose' -PassThru -RedirectStandardOutput "$logs\app-1.out.log" -RedirectStandardError "$logs\app-1.err.log"
 $net = @()
 for ($i = 0; $i -lt 15; $i++) {
